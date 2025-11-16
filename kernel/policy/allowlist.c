@@ -421,7 +421,6 @@ bool ksu_get_allow_list(int *array, u16 length, u16 *out_length, u16 *out_total,
 	return true;
 }
 
-// TODO: move to kernel thread or work queue
 static void do_persistent_allow_list()
 {
 	u32 magic = FILE_MAGIC;
@@ -460,9 +459,22 @@ out:
 	revert_creds(saved);
 }
 
+static DEFINE_MUTEX(persistent_allowlist_mutex);
+
+static int persistent_allow_list_pre(void *data)
+{
+	/* Serialize file writes separately from the UID policy snapshot lock. */
+	guarded_mutex_lock(&persistent_allowlist_mutex);
+	pr_info("do_persistent_allow_list: pid: %d started\n", current->pid);
+	escape_to_root_forced(); // give permissions for everything
+	do_persistent_allow_list();
+	pr_info("do_persistent_allow_list: pid: %d exit\n", current->pid);
+	return 0;
+}
+
 void ksu_persistent_allow_list()
 {
-	do_persistent_allow_list();
+	kthread_run(persistent_allow_list_pre, NULL, "allowlist");
 }
 
 static void migrate_profile(u32 version, struct app_profile *profile)
